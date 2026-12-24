@@ -24,11 +24,15 @@ from .. import (
     cpu_eater_lock,
     intervals,
     DOWNLOAD_DIR,
-    cores,
 )
 from ..core.config_manager import Config
 from ..core.telegram_manager import TgClient
-from .ext_utils.bot_utils import new_task, sync_to_async, get_size_bytes
+from .ext_utils.bot_utils import (
+    new_task,
+    sync_to_async,
+    get_size_bytes,
+    get_ffmpeg_cores,
+)
 from .ext_utils.bulk_links import extract_bulk_links
 from .mirror_leech_utils.gdrive_utils.list import GoogleDriveList
 from .mirror_leech_utils.rclone_utils.list import RcloneList
@@ -59,7 +63,6 @@ from .ext_utils.media_utils import (
 )
 from .telegram_helper.message_utils import (
     send_message,
-    send_rich_message,
     send_status_message,
     get_tg_link_message,
     temp_download,
@@ -93,6 +96,7 @@ class TaskConfig:
         self._alldebrid_magnet_id = 0
         self._torbox_torrent_id = 0
         self._torbox_web_id = 0
+        self._torbox_token = ""
         self.is_leech = False
         self.is_qbit = False
         self.is_nzb = False
@@ -104,6 +108,7 @@ class TaskConfig:
         self.is_torbox = False
         self.is_buzzheavier = False
         self.is_gofile = False
+        self.direct_upload = ""
         self.equal_splits = False
         self.split_ext_suffix = False
         self.user_transmission = False
@@ -280,32 +285,33 @@ class TaskConfig:
         default_upload = (
             self.user_dict.get("DEFAULT_UPLOAD", "") or Config.DEFAULT_UPLOAD
         )
+        direct_uploads = {"cb", "lb", "pd", "vf", "imgur", "ic", "ibb", "kf"}
+        # bh, bh:ID, mt:bh or mt:bh:ID
+        bh_dest = self.up_dest in {"bh", "mt:bh"} or self.up_dest.startswith(
+            ("bh:", "mt:bh:")
+        )
         if self.is_leech:
-            if self.up_dest == "gf" or self.up_dest.startswith(("bh:", "mt:bh:")) or self.up_dest == "bh":
+            if self.up_dest in {"gf"} | direct_uploads or bh_dest:
                 raise ValueError(
-                    "GoFile/BuzzHeavier uploads are mirror-only, use /mirror instead of leech!"
+                    "GoFile/BuzzHeavier and direct host uploads are mirror-only, use /mirror instead of leech!"
                 )
             default_upload = ""
-        if (
-            default_upload == "bh"
-            or self.up_dest == "bh"
-            or self.up_dest.startswith(("bh:", "mt:bh:"))
-        ):
+        if default_upload == "bh" or bh_dest:
             if not self.up_dest and default_upload == "bh":
                 self.up_dest = (
                     self.user_dict.get("BUZZHEAVIER_FOLDER_ID")
                     or Config.BUZZHEAVIER_FOLDER_ID
                 )
-            if self.user_dict.get("USER_TOKENS", False) and (
-                self.up_dest and not self.up_dest.startswith("mt:")
-            ):
-                self.up_dest = f"mt:{self.up_dest}"
-            if self.up_dest.startswith("mt:") and not self.user_dict.get(
-                "BUZZHEAVIER_ACCOUNT_ID"
-            ):
-                raise ValueError(
-                    "BUZZHEAVIER_ACCOUNT_ID is required to be filled in user settings to upload to your own account!"
-                )
+            if self.user_dict.get(
+                "USER_TOKENS", False
+            ) and not self.up_dest.startswith("mt:"):
+                # with no folder set it is still the user's own account
+                self.up_dest = f"mt:{self.up_dest or 'bh'}"
+            if self.up_dest.startswith("mt:"):
+                if not self.user_dict.get("BUZZHEAVIER_ACCOUNT_ID"):
+                    raise ValueError(
+                        "BUZZHEAVIER_ACCOUNT_ID is required to be filled in user settings to upload to your own account!"
+                    )
             elif not Config.BUZZHEAVIER_ACCOUNT_ID:
                 raise ValueError(
                     "BUZZHEAVIER_ACCOUNT_ID is required to be filled in config to upload to Buzzheavier!"
@@ -313,8 +319,10 @@ class TaskConfig:
             self.is_buzzheavier = True
         elif default_upload == "gf" or self.up_dest == "gf":
             self.is_gofile = True
+        elif default_upload in direct_uploads or self.up_dest in direct_uploads:
+            self.direct_upload = self.up_dest or default_upload
 
-        if not self.is_leech and not self.is_buzzheavier and not self.is_gofile:
+        if not self.is_leech and not self.is_buzzheavier and not self.is_gofile and not self.direct_upload:
             self.stop_duplicate = (
                 self.user_dict.get("STOP_DUPLICATE")
                 or "STOP_DUPLICATE" not in self.user_dict
@@ -324,9 +332,9 @@ class TaskConfig:
                 self.up_dest = self.user_dict.get("RCLONE_PATH") or Config.RCLONE_PATH
             elif (not self.up_dest and default_upload == "gd") or self.up_dest == "gd":
                 self.up_dest = self.user_dict.get("GDRIVE_ID") or Config.GDRIVE_ID
-            if not self.up_dest:
+            if not self.up_dest and not self.direct_upload:
                 raise ValueError("No Upload Destination!")
-            if self.up_dest not in ["rcl", "gdl"]:
+            if self.up_dest and not self.direct_upload and self.up_dest not in ["rcl", "gdl"]:
                 if is_gdrive_id(self.up_dest):
                     if not self.up_dest.startswith(
                         ("mt:", "tp:", "sa:")
@@ -379,7 +387,7 @@ class TaskConfig:
                     self.link
                 ) != self.get_config_path(self.up_dest):
                     raise ValueError("You must use the same config to clone!")
-        elif not self.is_buzzheavier and not self.is_gofile:
+        elif not self.is_buzzheavier and not self.is_gofile and not self.direct_upload:
             self.up_dest = (
                 self.up_dest
                 or self.user_dict.get("LEECH_DUMP_CHAT")
@@ -780,7 +788,7 @@ class TaskConfig:
                 cmd = [
                     "taskset",
                     "-c",
-                    f"{cores}",
+                    get_ffmpeg_cores(),
                     "ffmpeg",
                     "-hide_banner",
                     "-loglevel",

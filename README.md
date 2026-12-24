@@ -396,6 +396,7 @@ see [Using Service Accounts](https://github.com/anasty17/mirror-leech-telegram-b
 
 - `AS_DOCUMENT` (`Bool`): Default type of Telegram file upload. Default is `False` mean as media.
 
+- `FFMPEG_CORES` (`Int`): Number of CPU cores (taskset + `-threads`) used by ffmpeg. `0` means half of the available cores (default). Set it to your total core count to use all cores. Values above the total are capped.
 - `EQUAL_SPLITS` (`Bool`): Split files larger than **LEECH_SPLIT_SIZE** into equal parts size (Not working with zip cmd). Default is `False`.
 - `SPLIT_EXT_SUFFIX` (`Bool`): Split media files naming format as `filename.ext.001` instead of `filename.part001.ext`. Default is `False`.
 
@@ -420,6 +421,7 @@ see [Using Service Accounts](https://github.com/anasty17/mirror-leech-telegram-b
 - `TORRENT_TIMEOUT` (`Int`): Timeout of dead torrents downloading with qBittorrent and Aria2c in seconds.
 
 - `BASE_URL` (`Str`): Valid BASE URL where the bot is deployed to use torrent/nzb web files selection. Format of URL should be `http://myip`, where `myip` is the IP/Domain(public) of your bot or if you have chosen port other than `80` so write it in this format `http://myip:port` (`http` and not `https`).
+    - **Health check**: `BASE_URL/health` answers `200` when aria2 and qBittorrent respond and `503` when one of them is down, for uptime monitors or a docker `HEALTHCHECK`.
 
 - `BASE_URL_PORT` (`Int`): Which is the **BASE_URL** Port. Default is `80`.
 
@@ -454,7 +456,22 @@ see [Using Service Accounts](https://github.com/anasty17/mirror-leech-telegram-b
     - **Setup**: Run `/rss` in the desired chat and click **Use This Chat** (sudo only). This auto-detects the chat ID and topic. For channels, set the chat ID manually via config/env/bot settings using the format: `ID or USERNAME or ID|TOPIC_ID or USERNAME|TOPIC_ID`.
     - **Note**: Without `DATABASE_URL`, feeds received while the bot is offline will be missed.
 
-**11. Queue System**
+**11. Watch Folder**
+
+- `WATCH_FOLDER`: Directory watched by the bot. Every file or folder dropped there is uploaded with the normal mirror/leech pipeline, no Telegram command needed. Entries are taken only after they stop changing, so a file still being copied is not picked up mid-transfer. Default is empty (feature disabled). Changing it in `/bsetting` needs a restart.
+    - **Setup**: with docker, put `WATCH_FOLDER = "/app/watch"` in `config.py`; `docker-compose.yml` already mounts `./watch` there, so the host folder is `watch/` next to `config.py`. Outside docker use any writable absolute directory. Environment variables only apply when `config.py` is absent.
+    - **Behaviour**: the entry is moved to `WATCH_FOLDER/_processing` and the task works on a hard link (or a copy when the download directory is on another disk). After a good upload the original is deleted; a failed or cancelled one is kept in `WATCH_FOLDER/_failed`. If even one file fails to upload, the original goes to `_failed` instead of being deleted. Anything still in `_processing` after a restart is put back and uploaded again; after 3 restarts in a row it is moved to `_failed`, in case that entry is what crashes the bot. Folders are picked up only when nothing inside them changed for `WATCH_FOLDER_SETTLE` seconds. Symlinks are ignored.
+    - **Note**: only writable by the same user as the bot process (root inside docker).
+
+- `WATCH_FOLDER_INTERVAL` (`Int`): Seconds between two scans. Default is `30`.
+
+- `WATCH_FOLDER_SETTLE` (`Int`): Seconds an entry must stay unchanged before it is picked up. Raise it for slow network copies. Default is `30`.
+
+- `WATCH_FOLDER_LEECH` (`Bool`): When `True` the files are uploaded to Telegram (leech), when `False` they are mirrored to the drive destination. Default is `True`, because the watch folder exists to post dropped files to Telegram.
+
+- `WATCH_FOLDER_CHAT_ID` (`Int or username`): Chat that receives pick-up and result messages, and the leech destination when `LEECH_DUMP_CHAT` is empty. Empty uses `OWNER_ID`.
+
+**12. Queue System**
 
 - `QUEUE_ALL` (`Int`): Number of parallel tasks of downloads and uploads. For example if 20 task added and `QUEUE_ALL` is `8`, then the summation of uploading and downloading tasks are 8 and the rest in queue. **NOTE**: if you want to fill `QUEUE_DOWNLOAD` or `QUEUE_UPLOAD`, then `QUEUE_ALL` value must be greater than or equal to the greatest one and less than or equal to summation of `QUEUE_UPLOAD` and `QUEUE_DOWNLOAD`.
 
@@ -462,7 +479,7 @@ see [Using Service Accounts](https://github.com/anasty17/mirror-leech-telegram-b
 
 - `QUEUE_UPLOAD` (`Int`): Number of all parallel uploading tasks.
 
-**12. Torrent Search**
+**13. Torrent Search**
 
 - `SEARCH_API_LINK` (`Str`): Search api app link. Get your api from deploying this [repository](https://github.com/Ryuk-me/Torrent-Api-py).
     - Supported Sites:
@@ -473,7 +490,7 @@ see [Using Service Accounts](https://github.com/anasty17/mirror-leech-telegram-b
 
 - `SEARCH_PLUGINS` (`List`): List of qBittorrent search plugins (github raw links). I have added some plugins, you can remove/add plugins as you want. Main Source: [qBittorrent Search Plugins (Official/Unofficial)](https://github.com/qbittorrent/search-plugins).
 
-**13. NZB Search**
+**14. NZB Search**
 
 - `HYDRA_IP` (`Str`): IP address of [nzbhydra2](https://github.com/theotherp/nzbhydra2).
 
@@ -734,6 +751,7 @@ For public meetings, no authentication token is required. For private meetings, 
 4. Expand **Cookies** in the sidebar and select `https://tldv.io` or `https://app.tldv.io`.
 5. Find the cookie named `tldvtoken` and copy its value.
 6. Use this token in the bot:
+   - **Per-user**: Set it in `/usetting` -> Downloaders -> TLDV Token. It is used instead of the global one.
    - **Globally**: Add the token to `TLDV_TOKEN` in `config.py`.
    - **Per-command**: Pass the token in the command's custom headers flag, for example:
      `/mirror https://tldv.io/app/meetings/MEETING_ID -h cookie: tldvtoken=YOUR_TOKEN`
@@ -1040,3 +1058,9 @@ ETH Address:
 ```
 
 -----
+
+## License
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE).

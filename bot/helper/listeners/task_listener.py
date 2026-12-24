@@ -38,12 +38,14 @@ from ..mirror_leech_utils.gdrive_utils.upload import GoogleDriveUpload
 from ..mirror_leech_utils.rclone_utils.transfer import RcloneTransferHelper
 from ..mirror_leech_utils.upload_utils.buzzheavier_uploader import BuzzHeavierUploader
 from ..mirror_leech_utils.upload_utils.gofile_uploader import GoFileUploader
+from ..mirror_leech_utils.upload_utils.host_uploader import HostUploader
 from ..mirror_leech_utils.status_utils.gdrive_status import GoogleDriveStatus
 from ..mirror_leech_utils.status_utils.queue_status import QueueStatus
 from ..mirror_leech_utils.status_utils.rclone_status import RcloneStatus
 from ..mirror_leech_utils.status_utils.telegram_status import TelegramStatus
 from ..mirror_leech_utils.status_utils.buzzheavier_status import BuzzHeavierStatus
 from ..mirror_leech_utils.status_utils.gofile_status import GoFileStatus
+from ..mirror_leech_utils.status_utils.host_status import HostUploadStatus
 from ..mirror_leech_utils.upload_utils.telegram_uploader import TelegramUploader
 from ..telegram_helper.button_build import ButtonMaker
 from ..telegram_helper.message_utils import (
@@ -94,10 +96,45 @@ class TaskListener(TaskConfig):
                 self.message.chat.id, self.message.link, self.tag
             )
 
+    async def remove_debrid_items(self):
+        """Delete what TorBox/AllDebrid kept for this task, so it doesn't
+        fill the account's slots. Runs after the download, good or bad."""
+        if magnet_id := getattr(self, "_alldebrid_magnet_id", 0):
+            self._alldebrid_magnet_id = 0
+            from ..mirror_leech_utils.download_utils.alldebrid_resolver import (
+                delete_magnet,
+                user_api_key,
+            )
+
+            # may run in another task (cancel button): use this task's key
+            user_api_key.set(self.user_dict.get("ALLDEBRID_API_KEY", ""))
+            try:
+                await delete_magnet(magnet_id)
+            except:
+                pass
+
+        torrent_id = getattr(self, "_torbox_torrent_id", 0)
+        web_id = getattr(self, "_torbox_web_id", 0)
+        self._torbox_torrent_id = 0
+        self._torbox_web_id = 0
+        if not (torrent_id or web_id):
+            return
+        from ..mirror_leech_utils.download_utils.torbox_resolver import (
+            delete_torrent,
+            delete_web_download,
+        )
+
+        token = getattr(self, "_torbox_token", "")
+        if torrent_id:
+            await delete_torrent(token, torrent_id)
+        if web_id:
+            await delete_web_download(token, web_id)
+
     async def on_download_complete(self):
         await sleep(2)
         if self.is_cancelled:
             return
+        await self.remove_debrid_items()
         multi_links = False
         if (
             self.folder_name
@@ -325,6 +362,16 @@ class TaskListener(TaskConfig):
                 gf.upload(),
             )
             del gf
+        elif self.direct_upload:
+            LOGGER.info(f"{self.direct_upload.upper()} Upload Name: {self.name}")
+            host = HostUploader(self, up_path, self.direct_upload)
+            async with task_dict_lock:
+                task_dict[self.mid] = HostUploadStatus(self, host, gid, "up")
+            await gather(
+                update_status_message(self.message.chat.id),
+                host.upload(),
+            )
+            del host
         elif is_gdrive_id(self.up_dest):
             LOGGER.info(f"Gdrive Upload Name: {self.name}")
             drive = GoogleDriveUpload(self, up_path)
@@ -449,38 +496,7 @@ class TaskListener(TaskConfig):
                 del task_dict[self.mid]
             count = len(task_dict)
         await self.remove_from_same_dir()
-        if magnet_id := getattr(self, "_alldebrid_magnet_id", 0) or 0:
-            try:
-                from ..mirror_leech_utils.download_utils.alldebrid_resolver import (
-                    delete_magnet,
-                )
-
-                await delete_magnet(magnet_id)
-            except:
-                pass
-            self._alldebrid_magnet_id = 0
-
-        torbox_torrent_id = getattr(self, "_torbox_torrent_id", 0) or 0
-        torbox_web_id = getattr(self, "_torbox_web_id", 0) or 0
-
-        if torbox_torrent_id or torbox_web_id:
-            try:
-                from ..mirror_leech_utils.download_utils.torbox_resolver import (
-                    delete_torrent,
-                    delete_web_download,
-                )
-
-                if torbox_torrent_id:
-                    await delete_torrent(torbox_torrent_id)
-
-                if torbox_web_id:
-                    await delete_web_download(torbox_web_id)
-
-            except:
-                pass
-
-        self._torbox_torrent_id = 0
-        self._torbox_web_id = 0
+        await self.remove_debrid_items()
         msg = f"{self.tag} Download: {escape(str(error))}"
         await send_message(self.message, msg, button)
         if count == 0:
