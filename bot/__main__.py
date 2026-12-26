@@ -65,5 +65,9 @@ add_aria2_callbacks()
 create_help_buttons()
 add_handlers()
 
+from .modules.resume import resume_tasks
+
+bot_loop.create_task(resume_tasks())
+
 LOGGER.info(f"Bot Started! @{TgClient.NAME}")
 bot_loop.run_forever()

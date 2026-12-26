@@ -86,7 +86,15 @@ class TaskListener(TaskConfig):
                 self.same_dir[self.folder_name]["tasks"].remove(self.mid)
                 self.same_dir[self.folder_name]["total"] -= 1
 
+    async def forget_resume_task(self):
+        if not intervals["stopAll"]:
+            await database.rm_resume_task(self.message.chat.id, self.message.id)
+
     async def on_download_start(self):
+        if Config.AUTO_RESUME_TASKS:
+            await database.save_resume_task(
+                self.message.chat.id, self.message.id, self.user_id
+            )
         if (
             self.is_super_chat
             and Config.INCOMPLETE_TASK_NOTIFIER
@@ -397,6 +405,7 @@ class TaskListener(TaskConfig):
     async def on_upload_complete(
         self, link, files, folders, mime_type, rclone_path="", dir_id=""
     ):
+        await self.forget_resume_task()
         if (
             self.is_super_chat
             and Config.INCOMPLETE_TASK_NOTIFIER
@@ -504,6 +513,7 @@ class TaskListener(TaskConfig):
         else:
             await update_status_message(self.message.chat.id)
 
+        await self.forget_resume_task()
         if (
             self.is_super_chat
             and Config.INCOMPLETE_TASK_NOTIFIER
@@ -542,6 +552,7 @@ class TaskListener(TaskConfig):
         else:
             await update_status_message(self.message.chat.id)
 
+        await self.forget_resume_task()
         if (
             self.is_super_chat
             and Config.INCOMPLETE_TASK_NOTIFIER

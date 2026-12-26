@@ -194,6 +194,32 @@ class DbManager:
             return
         await self.db.tasks[TgClient.ID].delete_one({"_id": link})
 
+    async def save_resume_task(self, cid, mid, uid):
+        if self._return:
+            return
+        await self.db.resume[TgClient.ID].update_one(
+            {"_id": f"{cid}:{mid}"},
+            {"$set": {"cid": cid, "mid": mid, "uid": uid}},
+            upsert=True,
+        )
+
+    async def rm_resume_task(self, cid, mid):
+        if self._return:
+            return
+        await self.db.resume[TgClient.ID].delete_one({"_id": f"{cid}:{mid}"})
+
+    async def get_resume_tasks(self):
+        if self._return:
+            return []
+        return [row async for row in self.db.resume[TgClient.ID].find({})]
+
+    async def add_resume_attempt(self, cid, mid):
+        if self._return:
+            return
+        await self.db.resume[TgClient.ID].update_one(
+            {"_id": f"{cid}:{mid}"}, {"$inc": {"attempts": 1}}
+        )
+
     async def get_incomplete_tasks(self):
         notifier_dict = {}
         if self._return:

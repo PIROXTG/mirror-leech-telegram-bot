@@ -41,6 +41,9 @@ class Config:
     GALLERY_DL_OPTIONS = {}
     GDRIVE_ID = ""
     INCOMPLETE_TASK_NOTIFIER = False
+    AUTO_RESUME_TASKS = True
+    RESUME_BATCH_SIZE = 17
+    RESUME_NEXT_BATCH_AFTER = 12
     INDEX_URL = ""
     IS_TEAM_DRIVE = False
     JD_EMAIL = ""
